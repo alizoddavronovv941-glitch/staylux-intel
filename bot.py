@@ -14,7 +14,8 @@ DB_PATH='/data/staylux.db' if os.path.isdir('/data') else 'staylux.db'
 bot=Bot(TOKEN); dp=Dispatcher(storage=MemoryStorage())
 
 class Registration(StatesGroup): full_name=State(); phone=State(); purpose=State()
-class ApartmentForm(StatesGroup): title=State(); property_type=State(); region=State(); district=State(); place=State(); address=State(); rooms=State(); area=State(); floor=State(); price=State(); description=State(); photos=State()
+class ApartmentForm(StatesGroup): title=State(); property_type=State(); region=State(); district=State(); place=State(); address=State(); rooms=State(); area=State(); floor=State(); price=State(); description=State(); p_stay=State(); p_shoot=State(); p_wedding=State(); p_birthday=State(); p_family=State(); p_seminar=State(); zags=State(); foreign=State(); deposit=State(); deposit_amount=State(); deposit_currency=State(); map_url=State(); map_visibility=State(); photos=State()
+class BookingForm(StatesGroup): purpose=State(); date=State(); duration=State(); guests=State(); zags=State(); composition=State(); citizenship=State(); country=State(); details=State(); confirm=State(); passport=State()
 class CommentForm(StatesGroup): text=State()
 
 
@@ -34,12 +35,14 @@ def init_db():
  CREATE TABLE IF NOT EXISTS location_nodes(id INTEGER PRIMARY KEY AUTOINCREMENT,kind TEXT NOT NULL,name TEXT NOT NULL,parent_id INTEGER,active INTEGER DEFAULT 1,created_at TEXT DEFAULT '');
  CREATE TABLE IF NOT EXISTS listing_votes(id INTEGER PRIMARY KEY AUTOINCREMENT,listing_id INTEGER NOT NULL,user_id INTEGER NOT NULL,vote INTEGER NOT NULL,created_at TEXT,UNIQUE(listing_id,user_id));
  CREATE TABLE IF NOT EXISTS listing_comments(id INTEGER PRIMARY KEY AUTOINCREMENT,listing_id INTEGER NOT NULL,user_id INTEGER NOT NULL,comment TEXT NOT NULL,status TEXT DEFAULT 'active',created_at TEXT);
+ CREATE TABLE IF NOT EXISTS bookings(id INTEGER PRIMARY KEY AUTOINCREMENT,listing_id INTEGER NOT NULL,client_id INTEGER NOT NULL,owner_id INTEGER NOT NULL,purpose TEXT NOT NULL,booking_date TEXT NOT NULL,duration TEXT NOT NULL,guests TEXT NOT NULL,zags TEXT DEFAULT '',composition TEXT DEFAULT '',citizenship TEXT DEFAULT '',country TEXT DEFAULT '',details TEXT DEFAULT '',status TEXT DEFAULT 'new',deposit_required INTEGER DEFAULT 0,deposit_amount TEXT DEFAULT '',deposit_currency TEXT DEFAULT '',created_at TEXT NOT NULL,phone_share INTEGER DEFAULT 1);
  CREATE INDEX IF NOT EXISTS idx_apartments_status ON apartments(status);
  CREATE INDEX IF NOT EXISTS idx_apartments_creator ON apartments(creator_id);
  CREATE INDEX IF NOT EXISTS idx_comments_listing ON listing_comments(listing_id,status);
  ''')
  for n,d in {'language':"TEXT DEFAULT 'uz'",'full_name':"TEXT DEFAULT ''",'phone':"TEXT DEFAULT ''",'role':"TEXT DEFAULT 'client'",'status':"TEXT DEFAULT 'active'",'created_at':"TEXT DEFAULT ''"}.items(): addcol(c,'users',n,d)
- for n,d in {'title':"TEXT DEFAULT ''",'district':"TEXT DEFAULT ''",'address':"TEXT DEFAULT ''",'rooms':"TEXT DEFAULT ''",'area':"TEXT DEFAULT ''",'floor':"TEXT DEFAULT ''",'price':"TEXT DEFAULT ''",'description':"TEXT DEFAULT ''",'photos':"TEXT DEFAULT '[]'",'status':"TEXT DEFAULT 'pending'",'creator_id':'INTEGER','reviewer_id':'INTEGER','created_at':"TEXT DEFAULT ''",'phone_number':"TEXT DEFAULT ''",'property_type':"TEXT DEFAULT 'apartment'",'region_id':'INTEGER','district_id':'INTEGER','place_id':'INTEGER'}.items(): addcol(c,'apartments',n,d)
+ for n,d in {'title':"TEXT DEFAULT ''",'district':"TEXT DEFAULT ''",'address':"TEXT DEFAULT ''",'rooms':"TEXT DEFAULT ''",'area':"TEXT DEFAULT ''",'floor':"TEXT DEFAULT ''",'price':"TEXT DEFAULT ''",'description':"TEXT DEFAULT ''",'photos':"TEXT DEFAULT '[]'",'status':"TEXT DEFAULT 'pending'",'creator_id':'INTEGER','reviewer_id':'INTEGER','created_at':"TEXT DEFAULT ''",'phone_number':"TEXT DEFAULT ''",'property_type':"TEXT DEFAULT 'apartment'",'region_id':'INTEGER','district_id':'INTEGER','place_id':'INTEGER','allowed_purposes':"TEXT DEFAULT '[\"stay\"]'",'zags_required':'INTEGER DEFAULT 0','foreign_policy':"TEXT DEFAULT 'allow'",'deposit_required':'INTEGER DEFAULT 0','deposit_amount':"TEXT DEFAULT ''",'deposit_currency':"TEXT DEFAULT 'USD'",'map_url':"TEXT DEFAULT ''",'location_visibility':"TEXT DEFAULT 'approximate'",'shoot_hourly_price':"TEXT DEFAULT ''",'shoot_daily_price':"TEXT DEFAULT ''"}.items(): addcol(c,'apartments',n,d)
+ addcol(c,'bookings','phone_share','INTEGER DEFAULT 1')
  c.commit(); c.close()
 def log(uid,action,details=''):
  c=conn(); c.execute('INSERT INTO audit_log(user_id,action,details,created_at) VALUES(?,?,?,?)',(uid,action,details,now())); c.commit(); c.close()
@@ -144,6 +147,23 @@ async def add_district(m): await add_child(m,'district','/adddistrict HUDUD_ID T
 async def add_complex(m): await add_child(m,'complex','/addcomplex TUMAN_ID JK nomi','district')
 @dp.message(Command('adddacha'))
 async def add_dacha(m): await add_child(m,'dacha','/adddacha HUDUD_ID Dacha joyi','region')
+
+@dp.message(Command('addcity'))
+async def add_city(m):
+ if not is_super(m.from_user.id): await m.answer('Ruxsat yo‘q.'); return
+ p=(m.text or '').split(maxsplit=2)
+ if len(p)<3 or not p[1].isdigit(): await m.answer('Foydalanish: /addcity HUDUD_ID Shahar nomi'); return
+ pid=int(p[1]); name=p[2].strip(); c=conn(); par=c.execute("SELECT id FROM location_nodes WHERE id=? AND kind='region' AND active=1",(pid,)).fetchone()
+ if not par: c.close(); await m.answer('Hudud ID topilmadi. /locations orqali tekshiring.'); return
+ cur=c.execute("INSERT INTO location_nodes(kind,name,parent_id,created_at) VALUES('city',?,?,?)",(name,pid,now())); cid=cur.lastrowid; c.commit(); c.close(); log(m.from_user.id,'add_city',f'{cid}:{name}'); await m.answer(f'✅ Shahar qo‘shildi. ID: {cid} — {name}')
+@dp.message(Command('deletecity'))
+async def delete_city(m):
+ if not is_super(m.from_user.id): await m.answer('Ruxsat yo‘q.'); return
+ p=(m.text or '').split()
+ if len(p)!=2 or not p[1].isdigit(): await m.answer('Foydalanish: /deletecity SHAHAR_ID'); return
+ c=conn(); cur=c.execute("UPDATE location_nodes SET active=0 WHERE id=? AND kind='city'",(int(p[1]),)); n=cur.rowcount; c.commit(); c.close()
+ if n: log(m.from_user.id,'delete_city',p[1]); await m.answer('Shahar arxivlandi.')
+ else: await m.answer('Shahar ID topilmadi.')
 @dp.message(Command('locations'))
 async def locations(m):
  if not is_super(m.from_user.id): await m.answer('Ruxsat yo‘q.'); return
@@ -162,7 +182,7 @@ async def delete_location(m):
 @dp.message(F.text=='👑 Superadmin panel')
 async def super_panel(m):
  if not is_super(m.from_user.id): return
- await m.answer('👑 SUPERADMIN PANEL\n/partners — kutilayotgan arizalar\n/partnersall — barcha hamkorlar va statistikasi\n/partner ID — hamkor profili\n/locations — hududlar\n/addregion NOMI\n/adddistrict HUDUD_ID TUMAN\n/addcomplex TUMAN_ID JK\n/adddacha HUDUD_ID JOY\n/deletelocation ID\n/pending — kutilayotgan e’lonlar\n/alllistings — barcha e’lonlar\n/setprice ID NARX — narxni o‘zgartirish\n/comments va /deletecomment ID\n/addadmin ID | /admins | /removeadmin ID\n/logs | /setphone E’LON_ID RAQAM')
+ await m.answer('👑 SUPERADMIN PANEL\n/partners — kutilayotgan arizalar\n/partnersall — barcha hamkorlar va statistikasi\n/partner ID — hamkor profili\n/locations — hududlar\n/addregion NOMI\n/adddistrict HUDUD_ID TUMAN\n/addcomplex TUMAN_ID JK\n/addcity HUDUD_ID SHAHAR\n/deletecity SHAHAR_ID\n/adddacha HUDUD_ID JOY\n/deletelocation ID\n/pending — kutilayotgan e’lonlar\n/alllistings — barcha e’lonlar\n/setprice ID NARX — narxni o‘zgartirish\n/comments va /deletecomment ID\n/addadmin ID | /admins | /removeadmin ID\n/logs | /setphone E’LON_ID RAQAM')
 @dp.message(Command('partners'))
 async def partners(m):
  if not is_super(m.from_user.id): return
@@ -214,7 +234,7 @@ async def form_region(q,state):
   if not rs: await q.message.answer('Bu hududda dacha joylari yo‘q. Superadmin /adddacha HUDUD_ID JOY_NOMI orqali qo‘shsin.'); await q.answer(); return
   await q.message.answer('Dacha joyini tanlang:',reply_markup=loc_keyboard(rs,'formplace')); await state.set_state(ApartmentForm.place)
  else:
-  rs=locs('district',rid)
+  rs=locs('district',rid)+locs('city',rid)
   if not rs: await q.message.answer('Bu hududda tumanlar kiritilmagan.'); await q.answer(); return
   await q.message.answer('Tumanni tanlang:',reply_markup=loc_keyboard(rs,'formdistrict')); await state.set_state(ApartmentForm.district)
  await q.answer()
@@ -238,7 +258,68 @@ async def form_price(m,state):
  if not re.fullmatch(r'\d+(\.\d{1,2})?',v): await m.answer('Narxni raqamda kiriting. Masalan: 120'); return
  await state.update_data(price=v); await m.answer('Qisqa tavsif kiriting:'); await state.set_state(ApartmentForm.description)
 @dp.message(ApartmentForm.description)
-async def form_desc(m,state): await state.update_data(description=(m.text or '')[:1500],photos=[]); await m.answer('Rasmlarni yuboring (10 tagacha). Tugatish uchun /done yuboring.'); await state.set_state(ApartmentForm.photos)
+async def form_desc(m,state):
+ await state.update_data(description=(m.text or '')[:1500],photos=[],allowed_purposes=[])
+ await m.answer('Uyingiz yashash uchun beriladimi?',reply_markup=inline([[InlineKeyboardButton(text='Ha',callback_data='cfg:stay:1'),InlineKeyboardButton(text='Yo‘q',callback_data='cfg:stay:0')]])); await state.set_state(ApartmentForm.p_stay)
+@dp.callback_query(F.data.startswith('cfg:stay:'))
+async def cfg_stay(q,state):
+ d=await state.get_data(); a=d.get('allowed_purposes',[])
+ if q.data.endswith(':1'): a.append('stay')
+ await state.update_data(allowed_purposes=a); await q.message.answer('Syomka / fotosessiyaga ruxsat berasizmi?',reply_markup=inline([[InlineKeyboardButton(text='Ha',callback_data='cfg:shoot:1'),InlineKeyboardButton(text='Yo‘q',callback_data='cfg:shoot:0')]])); await state.set_state(ApartmentForm.p_shoot); await q.answer()
+@dp.callback_query(F.data.startswith('cfg:shoot:'))
+async def cfg_shoot(q,state):
+ d=await state.get_data(); a=d.get('allowed_purposes',[])
+ if q.data.endswith(':1'): a.append('shoot')
+ await state.update_data(allowed_purposes=a); await q.message.answer('To‘y / nikoh marosimiga ruxsat berasizmi?',reply_markup=inline([[InlineKeyboardButton(text='Ha',callback_data='cfg:wedding:1'),InlineKeyboardButton(text='Yo‘q',callback_data='cfg:wedding:0')]])); await state.set_state(ApartmentForm.p_wedding); await q.answer()
+@dp.callback_query(F.data.startswith('cfg:wedding:'))
+async def cfg_wedding(q,state):
+ d=await state.get_data(); a=d.get('allowed_purposes',[])
+ if q.data.endswith(':1'): a.append('wedding')
+ await state.update_data(allowed_purposes=a); await q.message.answer('Tug‘ilgan kun / bayramga ruxsat berasizmi?',reply_markup=inline([[InlineKeyboardButton(text='Ha',callback_data='cfg:birthday:1'),InlineKeyboardButton(text='Yo‘q',callback_data='cfg:birthday:0')]])); await state.set_state(ApartmentForm.p_birthday); await q.answer()
+@dp.callback_query(F.data.startswith('cfg:birthday:'))
+async def cfg_birthday(q,state):
+ d=await state.get_data(); a=d.get('allowed_purposes',[])
+ if q.data.endswith(':1'): a.append('birthday')
+ await state.update_data(allowed_purposes=a); await q.message.answer('Oilaviy tadbir / mehmondorchilikka ruxsat berasizmi?',reply_markup=inline([[InlineKeyboardButton(text='Ha',callback_data='cfg:family:1'),InlineKeyboardButton(text='Yo‘q',callback_data='cfg:family:0')]])); await state.set_state(ApartmentForm.p_family); await q.answer()
+@dp.callback_query(F.data.startswith('cfg:family:'))
+async def cfg_family(q,state):
+ d=await state.get_data(); a=d.get('allowed_purposes',[])
+ if q.data.endswith(':1'): a.append('family')
+ await state.update_data(allowed_purposes=a); await q.message.answer('Seminar / biznes uchrashuviga ruxsat berasizmi?',reply_markup=inline([[InlineKeyboardButton(text='Ha',callback_data='cfg:seminar:1'),InlineKeyboardButton(text='Yo‘q',callback_data='cfg:seminar:0')]])); await state.set_state(ApartmentForm.p_seminar); await q.answer()
+@dp.callback_query(F.data.startswith('cfg:seminar:'))
+async def cfg_seminar(q,state):
+ d=await state.get_data(); a=d.get('allowed_purposes',[])
+ if q.data.endswith(':1'): a.append('seminar')
+ if not a: await q.answer('Kamida bitta ijara maqsadini tanlang.',show_alert=True); return
+ await state.update_data(allowed_purposes=a); await q.message.answer('Yashash uchun ZAGS guvohnomasi majburiymi?',reply_markup=inline([[InlineKeyboardButton(text='Majburiy',callback_data='cfg:zags:1'),InlineKeyboardButton(text='Talab qilinmaydi',callback_data='cfg:zags:0')]])); await state.set_state(ApartmentForm.zags); await q.answer()
+@dp.callback_query(F.data.startswith('cfg:zags:'))
+async def cfg_zags(q,state):
+ await state.update_data(zags_required=int(q.data.endswith(':1'))); await q.message.answer('Chet el fuqarolarini qabul qilasizmi?',reply_markup=inline([[InlineKeyboardButton(text='Qabul qilaman',callback_data='cfg:foreign:allow')],[InlineKeyboardButton(text='Oldindan kelishuv bilan',callback_data='cfg:foreign:agree')],[InlineKeyboardButton(text='Qabul qilmayman',callback_data='cfg:foreign:no')]])); await state.set_state(ApartmentForm.foreign); await q.answer()
+@dp.callback_query(F.data.startswith('cfg:foreign:'))
+async def cfg_foreign(q,state):
+ await state.update_data(foreign_policy=q.data.split(':')[-1]); await q.message.answer('Bron uchun depozit talab qilasizmi?',reply_markup=inline([[InlineKeyboardButton(text='Ha',callback_data='cfg:deposit:1'),InlineKeyboardButton(text='Yo‘q',callback_data='cfg:deposit:0')]])); await state.set_state(ApartmentForm.deposit); await q.answer()
+@dp.callback_query(F.data.startswith('cfg:deposit:'))
+async def cfg_deposit(q,state):
+ yes=q.data.endswith(':1'); await state.update_data(deposit_required=int(yes))
+ if yes: await q.message.answer('Depozit miqdorini kiriting (faqat raqam):'); await state.set_state(ApartmentForm.deposit_amount)
+ else: await state.update_data(deposit_amount='',deposit_currency='USD'); await q.message.answer('Google Maps / Yandex Maps havolasini yuboring yoki - yozing. Taxminiy lokatsiya tanlasangiz, uy eshigining aniq nuqtasini emas, yaqin mo‘ljalni yuboring:'); await state.set_state(ApartmentForm.map_url)
+ await q.answer()
+@dp.message(ApartmentForm.deposit_amount)
+async def cfg_deposit_amount(m,state):
+ v=(m.text or '').replace(',','.').strip()
+ if not re.fullmatch(r'\d+(\.\d{1,2})?',v) or float(v)<=0: await m.answer('Depozitni musbat raqamda kiriting.'); return
+ await state.update_data(deposit_amount=v); await m.answer('Depozit valyutasini tanlang:',reply_markup=inline([[InlineKeyboardButton(text='USD',callback_data='cfg:currency:USD'),InlineKeyboardButton(text='UZS',callback_data='cfg:currency:UZS')]])); await state.set_state(ApartmentForm.deposit_currency)
+@dp.callback_query(F.data.startswith('cfg:currency:'))
+async def cfg_currency(q,state):
+ await state.update_data(deposit_currency=q.data.split(':')[-1]); await q.message.answer('Google Maps / Yandex Maps havolasini yuboring yoki - yozing. Taxminiy lokatsiya tanlasangiz, uy eshigining aniq nuqtasini emas, yaqin mo‘ljalni yuboring:'); await state.set_state(ApartmentForm.map_url); await q.answer()
+@dp.message(ApartmentForm.map_url)
+async def cfg_map_url(m,state):
+ url=(m.text or '').strip()
+ if url!='-' and not re.match(r'https?://',url): await m.answer('Havola https:// bilan boshlansin yoki - yuboring.'); return
+ await state.update_data(map_url='' if url=='-' else url); await m.answer('Aniq lokatsiya qachon ko‘rinsin?',reply_markup=inline([[InlineKeyboardButton(text='Taxminiy lokatsiya hammaga ko‘rinsin',callback_data='cfg:visibility:approximate')],[InlineKeyboardButton(text='Aniq lokatsiya faqat bron tasdiqlangach',callback_data='cfg:visibility:exact')]])); await state.set_state(ApartmentForm.map_visibility)
+@dp.callback_query(F.data.startswith('cfg:visibility:'))
+async def cfg_visibility(q,state):
+ await state.update_data(location_visibility=q.data.split(':')[-1]); await q.message.answer('Rasmlarni yuboring (10 tagacha). Tugatish uchun /done yuboring.'); await state.set_state(ApartmentForm.photos); await q.answer()
 @dp.message(ApartmentForm.photos,F.photo)
 async def form_photo(m,state):
  d=await state.get_data(); ps=d.get('photos',[])
@@ -248,8 +329,8 @@ async def form_photo(m,state):
 async def form_done(m,state):
  d=await state.get_data(); u=user_row(m.from_user.id)
  if not u or not can_add(m.from_user.id): await m.answer('Ruxsat yoki ro‘yxatdan o‘tish topilmadi.'); await state.clear(); return
- c=conn(); cur=c.execute('''INSERT INTO apartments(title,district,address,rooms,area,floor,price,description,photos,status,creator_id,created_at,phone_number,property_type,region_id,district_id,place_id) VALUES(?,?,?,?,?,?,?,?,?,'pending',?,?,?,?,?,?,?)''',(d['title'],d.get('district_name',d.get('place_name','')),d['address'],d['rooms'],d['area'],d['floor'],d['price'],d['description'],json.dumps(d.get('photos',[])),m.from_user.id,now(),u['phone'],d['property_type'],d['region_id'],d.get('district_id'),d.get('place_id'))); aid=cur.lastrowid; c.commit(); c.close(); log(m.from_user.id,'listing_submitted',str(aid)); await state.clear()
- summary=f"🆕 YANGI E’LON #{aid}\n{d['title']}\nTuri: {d['property_type']}\nHudud: {d['region_name']}\nTuman: {d.get('district_name','-')}\nJoy: {d.get('place_name','-')}\nManzil: {d['address']}\nXona: {d['rooms']} | Maydon: {d['area']} | Qavat: {d['floor']}\nNarx: ${d['price']}\nTavsif: {d['description']}\nE’lon beruvchi: {u['full_name']}\nTelefon: {u['phone']}\nTelegram ID: {m.from_user.id}"
+ c=conn(); cur=c.execute('''INSERT INTO apartments(title,district,address,rooms,area,floor,price,description,photos,status,creator_id,created_at,phone_number,property_type,region_id,district_id,place_id,allowed_purposes,zags_required,foreign_policy,deposit_required,deposit_amount,deposit_currency,map_url,location_visibility) VALUES(?,?,?,?,?,?,?,?,?,'pending',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',(d['title'],d.get('district_name',d.get('place_name','')),d['address'],d['rooms'],d['area'],d['floor'],d['price'],d['description'],json.dumps(d.get('photos',[])),m.from_user.id,now(),u['phone'],d['property_type'],d['region_id'],d.get('district_id'),d.get('place_id'),json.dumps(d.get('allowed_purposes',['stay'])),d.get('zags_required',0),d.get('foreign_policy','allow'),d.get('deposit_required',0),d.get('deposit_amount',''),d.get('deposit_currency','USD'),d.get('map_url',''),d.get('location_visibility','approximate'))); aid=cur.lastrowid; c.commit(); c.close(); log(m.from_user.id,'listing_submitted',str(aid)); await state.clear()
+ summary=f"🆕 YANGI E’LON #{aid}\n{d['title']}\nTuri: {d['property_type']}\nHudud: {d['region_name']}\nTuman: {d.get('district_name','-')}\nJoy: {d.get('place_name','-')}\nManzil: {d['address']}\nXona: {d['rooms']} | Maydon: {d['area']} | Qavat: {d['floor']}\nNarx: ${d['price']}\nRuxsat etilgan maqsadlar: {', '.join(d.get('allowed_purposes',[]))}\nZAGS majburiy: {'Ha' if d.get('zags_required') else 'Yo‘q'}\nChet el fuqarolari: {d.get('foreign_policy')}\nDepozit: {'Ha '+d.get('deposit_amount','')+' '+d.get('deposit_currency','') if d.get('deposit_required') else 'Yo‘q'}\nXarita: {d.get('map_url') or '-'} | Lokatsiya: {d.get('location_visibility')}\nTavsif: {d['description']}\nE’lon beruvchi: {u['full_name']}\nTelefon: {u['phone']}\nTelegram ID: {m.from_user.id}"
  try:
   await bot.send_message(SUPERADMIN_ID,summary,reply_markup=inline([[InlineKeyboardButton(text='✅ Tasdiqlash',callback_data=f'listing:approve:{aid}'),InlineKeyboardButton(text='❌ Rad etish',callback_data=f'listing:reject:{aid}')]]))
   for fid in d.get('photos',[]): await bot.send_photo(SUPERADMIN_ID,fid,caption=f'E’lon #{aid}')
@@ -290,7 +371,7 @@ async def show_listings(target,filters=None,owner_id=None,manage=False):
   try: ps=json.loads(r['photos'] or '[]')
   except Exception: ps=[]
   c=conn(); counts=c.execute('SELECT SUM(CASE WHEN vote=1 THEN 1 ELSE 0 END) likes,SUM(CASE WHEN vote=-1 THEN 1 ELSE 0 END) dislikes FROM listing_votes WHERE listing_id=?',(r['id'],)).fetchone(); cm=c.execute("SELECT COUNT(*) n FROM listing_comments WHERE listing_id=? AND status='active'",(r['id'],)).fetchone()['n']; c.close()
-  txt=f"🏠 {r['title']} | #{r['id']}\nHolat: {r['status']}\nTuri: {'Dacha' if r['property_type']=='dacha' else 'Kvartira'}\nHudud: {loc_name(r['region_id'])}\nTuman: {loc_name(r['district_id']) if r['district_id'] else '-'}\nJK/joy: {loc_name(r['place_id']) if r['place_id'] else '-'}\nManzil: {r['address']}\nXona: {r['rooms']} | Maydon: {r['area']} m² | Qavat: {r['floor']}\nNarx: ${r['price']} / kun\n{r['description']}\n\n👍 {counts['likes'] or 0}  👎 {counts['dislikes'] or 0}  💬 {cm}\nTelefon «Bron qilish» bosilganda ochiladi."
+  txt=f"🏠 {r['title']} | #{r['id']}\nHolat: {r['status']}\nTuri: {'Dacha' if r['property_type']=='dacha' else 'Kvartira'}\nHudud: {loc_name(r['region_id'])}\nTuman: {loc_name(r['district_id']) if r['district_id'] else '-'}\nJK/joy: {loc_name(r['place_id']) if r['place_id'] else '-'}\nManzil: {'Aniq manzil bron tasdiqlangandan keyin yuboriladi' if r['location_visibility']=='exact' else r['address']}\nXona: {r['rooms']} | Maydon: {r['area']} m² | Qavat: {r['floor']}\nNarx: ${r['price']} / kun\n{r['description']}\n\n👍 {counts['likes'] or 0}  👎 {counts['dislikes'] or 0}  💬 {cm}\nBron maqsadlari: {', '.join({'stay':'Yashash','shoot':'Syomka','wedding':'To‘y','birthday':'Tug‘ilgan kun','family':'Oilaviy tadbir','seminar':'Seminar'}.get(x,x) for x in json.loads(r['allowed_purposes'] or '[\"stay\"]'))}\nJoylashuv: {'aniq manzil bron tasdiqlangandan keyin yuboriladi' if r['location_visibility']=='exact' else 'taxminiy joylashuv'}\nXarita: {r['map_url'] if r['location_visibility']=='approximate' and r['map_url'] else 'Bron tasdiqlangach beriladi' if r['location_visibility']=='exact' else '-'}\nTelefon raqamlari bron savollaridan keyin shartlarga qarab ochiladi."
   admin=manage and (is_super(target.from_user.id) or is_staff(target.from_user.id))
   kb=listing_manage_kb(r['id'],admin)
   if ps: await target.answer_photo(ps[0],caption=txt,reply_markup=kb)
@@ -415,7 +496,7 @@ async def search_callbacks(q):
  await q.answer()
 @dp.callback_query(F.data.startswith('sregion:'))
 async def search_region(q):
- rid=int(q.data.split(':')[1]); await q.message.answer('Tumanni tanlang:',reply_markup=loc_keyboard(locs('district',rid),'sdistrict',extra=('Hududdagi barcha e’lonlar',f'sregionall:{rid}'))); await q.answer()
+ rid=int(q.data.split(':')[1]); await q.message.answer('Tuman yoki shaharni tanlang:',reply_markup=loc_keyboard(locs('district',rid)+locs('city',rid),'sdistrict',extra=('Hududdagi barcha e’lonlar',f'sregionall:{rid}'))); await q.answer()
 @dp.callback_query(F.data.startswith('sregionall:'))
 async def search_region_all(q): await show_listings(q.message,{'region_id':int(q.data.split(':')[1])}); await q.answer()
 @dp.callback_query(F.data.startswith('sdistrict:'))
@@ -436,15 +517,162 @@ async def search_place(q): await show_listings(q.message,{'place_id':int(q.data.
 @dp.callback_query(F.data.startswith('srooms:'))
 async def search_rooms(q): await show_listings(q.message,{'rooms':q.data.split(':',1)[1]}); await q.answer()
 
+PURPOSE_LABELS={'stay':'Yashash uchun','shoot':'Syomka / fotosessiya','wedding':'To‘y / nikoh marosimi','birthday':'Tug‘ilgan kun / bayram','family':'Oilaviy tadbir / mehmondorchilik','seminar':'Seminar / biznes uchrashuv'}
+def get_listing(aid):
+ c=conn(); r=c.execute('SELECT * FROM apartments WHERE id=?',(aid,)).fetchone(); c.close(); return r
+async def booking_ask_purpose(target,state,aid):
+ r=get_listing(aid)
+ try: allowed=json.loads(r['allowed_purposes'] or '[\"stay\"]')
+ except Exception: allowed=['stay']
+ rows=[[InlineKeyboardButton(text=PURPOSE_LABELS[x],callback_data=f'bookpurpose:{aid}:{x}')] for x in allowed if x in PURPOSE_LABELS]
+ if not rows: await target.answer('Bu e’londa bron maqsadlari belgilanmagan. Hamkor bilan bog‘laning.'); return
+ await target.answer('Uy sizga nima maqsadda kerak?',reply_markup=inline(rows)); await state.set_state(BookingForm.purpose)
 @dp.callback_query(F.data.startswith('book:'))
-async def booking_contact(q):
+async def booking_start(q,state):
  if not is_registered(q.from_user.id): await q.answer('Avval ro‘yxatdan o‘ting.',show_alert=True); return
- aid=int(q.data.split(':')[1]); c=conn(); r=c.execute("SELECT phone_number,creator_id,status,title FROM apartments WHERE id=?",(aid,)).fetchone(); c.close()
+ try: aid=int(q.data.split(':')[1])
+ except: await q.answer('E’lon ID noto‘g‘ri.',show_alert=True); return
+ r=get_listing(aid)
  if not r or r['status']!='approved': await q.answer('Bu e’lon mavjud emas.',show_alert=True); return
  if r['creator_id']==q.from_user.id: await q.answer('O‘zingizning e’loningizni bron qila olmaysiz.',show_alert=True); return
- if not r['phone_number']: await q.answer('Telefon raqami kiritilmagan.',show_alert=True); return
- log(q.from_user.id,'booking_contact_revealed',f'listing={aid};owner={r["creator_id"]}'); await q.message.answer(f"📲 {r['title']} bo‘yicha bog‘lanish raqami: {r['phone_number']}\nBron tafsilotlarini e’lon beruvchi bilan kelishing."); await q.answer('Telefon raqami ochildi')
+ await state.clear(); await state.update_data(listing_id=aid,answers_count=0)
+ await booking_ask_purpose(q.message,state,aid); await q.answer()
+@dp.callback_query(F.data.startswith('bookpurpose:'))
+async def booking_purpose(q,state):
+ try: _,aid_s,purpose=q.data.split(':'); aid=int(aid_s)
+ except: await q.answer('Noto‘g‘ri tanlov.',show_alert=True); return
+ r=get_listing(aid)
+ if not r or r['status']!='approved': await q.answer('E’lon topilmadi.',show_alert=True); return
+ await state.update_data(purpose=purpose,answers_count=1)
+ if purpose=='stay' and int(r['zags_required'] or 0)==1: await q.message.answer('⚠️ Muhim: ushbu uy faqat ZAGS (nikoh guvohnomasi) mavjud bo‘lgan mijozlarga ijaraga beriladi.')
+ await q.message.answer('Qaysi sana kerak? YYYY-MM-DD formatida kiriting. Masalan: 2026-12-25'); await state.set_state(BookingForm.date); await q.answer()
+@dp.message(BookingForm.date)
+async def booking_date(m,state):
+ v=(m.text or '').strip()
+ try: datetime.strptime(v,'%Y-%m-%d')
+ except ValueError: await m.answer('Sanani YYYY-MM-DD formatida kiriting.'); return
+ await state.update_data(booking_date=v,answers_count=2)
+ d=await state.get_data(); r=get_listing(d['listing_id'])
+ prompt='Necha soat yoki necha kun kerak? Boshlanish va tugash vaqtini ham yozing.' if d['purpose']!='stay' else 'Necha kun qolmoqchisiz? Kelish vaqtingizni ham yozing.'
+ await m.answer(prompt); await state.set_state(BookingForm.duration)
+@dp.message(BookingForm.duration)
+async def booking_duration(m,state):
+ v=(m.text or '').strip()
+ if len(v)<2 or len(v)>150: await m.answer('Muddat va vaqtni aniqroq yozing.'); return
+ await state.update_data(duration=v); await m.answer('Jami necha kishi keladi?'); await state.set_state(BookingForm.guests)
+@dp.message(BookingForm.guests)
+async def booking_guests(m,state):
+ v=(m.text or '').strip()
+ if not re.fullmatch(r'\d{1,3}',v) or int(v)<1: await m.answer('Odamlar sonini raqamda kiriting.'); return
+ await state.update_data(guests=v); d=await state.get_data()
+ if d['purpose']=='stay':
+  r=get_listing(d['listing_id'])
+  await m.answer('ZAGS (nikoh guvohnomasi) bormi?',reply_markup=inline([[InlineKeyboardButton(text='HA',callback_data='bookzags:yes')],[InlineKeyboardButton(text='YO‘Q',callback_data='bookzags:no')]])); await state.set_state(BookingForm.zags)
+ else:
+  await m.answer('Tadbir/syomkada qatnashuvchilar kimlar va qanday tarkibda?'); await state.set_state(BookingForm.composition)
+@dp.callback_query(F.data.startswith('bookzags:'))
+async def booking_zags(q,state):
+ val=q.data.split(':')[1]
+ await state.update_data(zags=val); d=await state.get_data(); r=get_listing(d['listing_id'])
+ if val=='no' and r['zags_required']:
+  await q.message.answer('⚠️ Ushbu uy faqat ZAGS guvohnomasi bilan ijaraga beriladi. Sizning qiziqish bildirganingiz hamkorga yuboriladi, lekin hamkorning raqami sizga ochilmaydi.')
+ await q.message.answer('Necha nafar katta va necha nafar bola? Kimlar bo‘lib kelasiz?'); await state.set_state(BookingForm.composition); await q.answer()
+@dp.message(BookingForm.composition)
+async def booking_composition(m,state):
+ v=(m.text or '').strip()
+ if len(v)<2 or len(v)>300: await m.answer('Tarkibni qisqacha yozing.'); return
+ await state.update_data(composition=v); await m.answer('Fuqaroligingiz: O‘zbekiston yoki chet el fuqarosi?',reply_markup=inline([[InlineKeyboardButton(text='O‘zbekiston',callback_data='bookcit:uz')],[InlineKeyboardButton(text='Chet el fuqarosi',callback_data='bookcit:foreign')]])); await state.set_state(BookingForm.citizenship)
+@dp.callback_query(F.data.startswith('bookcit:'))
+async def booking_citizenship(q,state):
+ v=q.data.split(':')[1]; await state.update_data(citizenship=v)
+ if v=='foreign': await q.message.answer('Qaysi davlat fuqarosisiz?'); await state.set_state(BookingForm.country)
+ else: await state.update_data(country=''); await q.message.answer('Qo‘shimcha izoh bo‘lsa yozing, bo‘lmasa - yuboring.'); await state.set_state(BookingForm.details)
+ await q.answer()
+@dp.message(BookingForm.country)
+async def booking_country(m,state):
+ v=(m.text or '').strip()
+ if len(v)<2 or len(v)>80: await m.answer('Davlat nomini kiriting.'); return
+ await state.update_data(country=v); await m.answer('Qo‘shimcha izoh bo‘lsa yozing, bo‘lmasa - yuboring.'); await state.set_state(BookingForm.details)
+@dp.message(BookingForm.details)
+async def booking_finish(m,state):
+ d=await state.get_data(); details=(m.text or '').strip()
+ if len(details)>500: await m.answer('Izoh 500 belgidan oshmasin.'); return
+ aid=d['listing_id']; r=get_listing(aid)
+ if not r or r['status']!='approved': await state.clear(); await m.answer('E’lon topilmadi.'); return
+ if d.get('citizenship')=='foreign' and r['foreign_policy']=='no':
+  await m.answer('Afsuski, hamkor ushbu uyga chet el fuqarolarini qabul qilmaydi. So‘rovingiz yuborilmadi.'); log(m.from_user.id,'booking_blocked_foreign',str(aid)); await state.clear(); return
+ await state.update_data(details=details)
+ deposit=int(r['deposit_required'] or 0); amount=r['deposit_amount'] or ''; currency=r['deposit_currency'] or 'USD'
+ dep=f"{amount} {currency}" if deposit else 'Talab qilinmaydi'
+ await m.answer(f"📋 So‘rovingizni tasdiqlang.\nE’lon: {r['title']}\nMaqsad: {PURPOSE_LABELS.get(d['purpose'],d['purpose'])}\nSana: {d['booking_date']}\nMuddat: {d['duration']}\nOdamlar: {d['guests']}\nDepozit: {dep}\n\nTasdiqlaysizmi?",reply_markup=inline([[InlineKeyboardButton(text='✅ So‘rovni yuborish',callback_data='booksubmit:yes'),InlineKeyboardButton(text='❌ Bekor qilish',callback_data='booksubmit:no')]]))
+ await state.set_state(BookingForm.confirm)
+@dp.callback_query(F.data.startswith('booksubmit:'))
+async def booking_submit(q,state):
+ if q.data.endswith(':no'):
+  await state.clear(); await q.message.answer('Bron so‘rovi bekor qilindi.'); await q.answer(); return
+ d=await state.get_data(); aid=d.get('listing_id'); r=get_listing(aid) if aid else None; client=user_row(q.from_user.id)
+ if not r or r['status']!='approved' or not client:
+  await state.clear(); await q.answer('E’lon yoki mijoz topilmadi.',show_alert=True); return
+ zags=d.get('zags',''); zags_mismatch=(d.get('purpose')=='stay' and int(r['zags_required'] or 0)==1 and zags!='yes')
+ deposit=int(r['deposit_required'] or 0); amount=r['deposit_amount'] or ''; currency=r['deposit_currency'] or 'USD'
+ c=conn(); cur=c.execute("INSERT INTO bookings(listing_id,client_id,owner_id,purpose,booking_date,duration,guests,zags,composition,citizenship,country,details,status,deposit_required,deposit_amount,deposit_currency,created_at,phone_share) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",(aid,q.from_user.id,r['creator_id'],d['purpose'],d['booking_date'],d['duration'],d['guests'],zags,d.get('composition',''),d.get('citizenship',''),d.get('country',''),d.get('details',''),'new',deposit,amount,currency,now(),0 if zags_mismatch else 1)); bid=cur.lastrowid; c.commit(); c.close()
+ log(q.from_user.id,'booking_request',f'id={bid};listing={aid};purpose={d["purpose"]};zags={zags}')
+ username=f"@{q.from_user.username}" if q.from_user.username else 'username yo‘q'
+ profile=f'<a href="tg://user?id={q.from_user.id}">Telegram profili</a>'
+ deptext=f"{amount} {currency}" if deposit else 'Talab qilinmaydi'
+ msg=(f"📩 YANGI QIZIQISH / BRON SO‘ROVI #{bid}\nE’lon: #{aid} {r['title']}\nMaqsad: {PURPOSE_LABELS.get(d['purpose'],d['purpose'])}\nSana: {d['booking_date']}\nMuddat/vaqt: {d['duration']}\nOdamlar: {d['guests']}\nTarkib: {d.get('composition','-')}\nZAGS: {'BOR' if zags=='yes' else 'YO‘Q' if zags=='no' else '-'}\nHamkor ZAGS talabi: {'majburiy' if r['zags_required'] else 'talab qilinmaydi'}\nChet el fuqarolari siyosati: {r['foreign_policy']}\nFuqarolik: {d.get('citizenship','-')} {d.get('country','')}\nIzoh: {d.get('details','-')}\nMijoz: {client['full_name']}\nTelefon: {client['phone']}\nTelegram: {username} | ID: {q.from_user.id} | {profile}\nDepozit: {deptext}\nVaqt: {now()}")
+ kb=inline([[InlineKeyboardButton(text='✅ Tasdiqlash',callback_data=f'bookingdecision:approve:{bid}'),InlineKeyboardButton(text='❌ Rad etish',callback_data=f'bookingdecision:reject:{bid}')]])
+ for recipient in dict.fromkeys([r['creator_id'],SUPERADMIN_ID]):
+  try: await bot.send_message(recipient,msg,parse_mode='HTML',reply_markup=kb)
+  except Exception as e: print('Booking notification error:',e)
+ if zags_mismatch:
+  await q.message.answer('✅ Qiziqishingiz hamkorga yuborildi. ZAGS talabiga mos kelmagani sababli hamkorning raqami sizga ko‘rsatilmaydi. Hamkor siz bilan bog‘lanishi mumkin.')
+ else:
+  owner=user_row(r['creator_id']); owner_phone=(owner['phone'] if owner else '') or r['phone_number'] or ''
+  await q.message.answer(f"✅ So‘rovingiz yuborildi.\nMijoz raqamingiz: {client['phone']}\nHamkor raqami: {owner_phone or 'Hozircha mavjud emas'}\nDepozit: {deptext}")
+ await state.clear(); await q.answer('So‘rov yuborildi')
+@dp.callback_query(F.data.startswith('bookingdecision:'))
+async def booking_decision(q,state):
+ try: _,action,bid_s=q.data.split(':'); bid=int(bid_s)
+ except: await q.answer('Noto‘g‘ri so‘rov.',show_alert=True); return
+ c=conn(); b=c.execute('SELECT * FROM bookings WHERE id=?',(bid,)).fetchone()
+ if not b: c.close(); await q.answer('Bron so‘rovi topilmadi.',show_alert=True); return
+ if q.from_user.id not in (b['owner_id'],SUPERADMIN_ID): c.close(); await q.answer('Faqat e’lon hamkori yoki superadmin.',show_alert=True); return
+ if b['status']!='new': c.close(); await q.answer('Bu so‘rov allaqachon ko‘rib chiqilgan.',show_alert=True); return
+ status='approved' if action=='approve' else 'rejected'; c.execute('UPDATE bookings SET status=? WHERE id=?',(status,bid)); c.commit(); c.close(); log(q.from_user.id,'booking_'+status,str(bid))
+ listing=get_listing(b['listing_id'])
+ if status=='rejected':
+  try: await bot.send_message(b['client_id'],f'❌ #{bid} so‘rovingiz hamkor tomonidan rad etildi.')
+  except Exception: pass
+  await q.message.edit_reply_markup(reply_markup=None); await q.answer('Rad etildi'); return
+ owner=user_row(b['owner_id']); owner_phone=(owner['phone'] if owner else '') or (listing['phone_number'] if listing else '')
+ text=f'✅ #{bid} so‘rovingiz tasdiqlandi.'
+ if b['phone_share']: text+=f"\nHamkor telefoni: {owner_phone or 'Mavjud emas'}"
+ if listing and listing['location_visibility']=='exact' and listing['map_url']: text+=f"\nAniq lokatsiya: {listing['map_url']}"
+ text+='\nPasport ma’lumotlari / hujjatlarini yuborishingiz mumkin. Buyruq: /passport '+str(bid)
+ try: await bot.send_message(b['client_id'],text)
+ except Exception: pass
+ await q.message.edit_reply_markup(reply_markup=None); await q.answer('Bron tasdiqlandi')
 
+
+@dp.message(Command('passport'))
+async def passport_start(m,state):
+ p=(m.text or '').split()
+ if len(p)!=2 or not p[1].isdigit(): await m.answer('Foydalanish: /passport BRON_ID'); return
+ bid=int(p[1]); c=conn(); b=c.execute("SELECT id FROM bookings WHERE id=? AND client_id=? AND status='approved'",(bid,m.from_user.id)).fetchone(); c.close()
+ if not b: await m.answer('Faqat tasdiqlangan bron uchun hujjat yuborish mumkin.'); return
+ await state.update_data(passport_booking_id=bid); await state.set_state(BookingForm.passport); await m.answer('Pasport rasmini yoki faylini yuboring. Telegramda qabul qiluvchi hujjatni saqlashi yoki skrinshot olishi mumkin.')
+@dp.message(BookingForm.passport,F.photo)
+async def passport_photo(m,state): await passport_forward(m,state)
+@dp.message(BookingForm.passport,F.document)
+async def passport_document(m,state): await passport_forward(m,state)
+async def passport_forward(m,state):
+ d=await state.get_data(); bid=d.get('passport_booking_id'); c=conn(); b=c.execute("SELECT * FROM bookings WHERE id=? AND client_id=? AND status='approved'",(bid,m.from_user.id)).fetchone(); c.close()
+ if not b: await m.answer('Tasdiqlangan bron topilmadi.'); await state.clear(); return
+ for recipient in dict.fromkeys([b['owner_id'],SUPERADMIN_ID]):
+  try: await bot.forward_message(recipient,m.chat.id,m.message_id)
+  except Exception as e: print('Passport forward error:',e)
+ await m.answer('Hujjat hamkor va superadminga yuborildi. Telegramda qabul qiluvchi uni saqlashi yoki skrinshot olishi mumkin.'); await state.clear()
 @dp.message(Command('pending'))
 async def pending(m):
  if not is_super(m.from_user.id): return
