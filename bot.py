@@ -5,12 +5,13 @@ from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import Message, CallbackQuery, ReplyKeyboardMarkup, KeyboardButton, InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.types import Message, CallbackQuery, ReplyKeyboardMarkup, KeyboardButton, InlineKeyboardMarkup, InlineKeyboardButton, FSInputFile
 
 TOKEN=os.getenv('BOT_TOKEN') or os.getenv('TELEGRAM_BOT_TOKEN') or os.getenv('TELEGRAM_TOKEN') or os.getenv('TOKEN')
 if not TOKEN: raise RuntimeError('BOT_TOKEN topilmadi. Hosting Secrets bo‘limini tekshiring.')
 SUPERADMIN_ID=5676262317
 DB_PATH='/data/staylux.db' if os.path.isdir('/data') else 'staylux.db'
+DEFAULT_PURPOSES='["stay"]'
 bot=Bot(TOKEN); dp=Dispatcher(storage=MemoryStorage())
 
 class Registration(StatesGroup): full_name=State(); phone=State(); purpose=State()
@@ -84,6 +85,14 @@ async def start(m:Message,state:FSMContext):
   await m.answer('STAYLUX INTEL platformasiga xush kelibsiz!\nRo‘yxatdan o‘tish uchun ism-familiyangizni kiriting:'); await state.set_state(Registration.full_name); return
  if u['status']=='blocked': await m.answer('Hisobingiz cheklangan. Administratorga murojaat qiling.'); return
  await m.answer('Asosiy menyu:',reply_markup=main_menu(m.from_user.id))
+@dp.message(Command('cancel'))
+async def cancel(m:Message,state:FSMContext): await state.clear(); await m.answer('Amal bekor qilindi.',reply_markup=main_menu(m.from_user.id))
+@dp.message(Command('backup'))
+async def backup(m:Message):
+ if not is_super(m.from_user.id): return
+ src=conn(); dst=sqlite3.connect('backup_tmp.db'); src.backup(dst); dst.close(); src.close()
+ await m.answer_document(FSInputFile('backup_tmp.db',filename=f"staylux_{datetime.now():%Y%m%d_%H%M}.db"))
+ log(m.from_user.id,'backup')
 @dp.message(Registration.full_name)
 async def reg_name(m:Message,state:FSMContext):
  name=(m.text or '').strip()
@@ -182,7 +191,7 @@ async def delete_location(m):
 @dp.message(F.text=='👑 Superadmin panel')
 async def super_panel(m):
  if not is_super(m.from_user.id): return
- await m.answer('👑 SUPERADMIN PANEL\n/partners — kutilayotgan arizalar\n/partnersall — barcha hamkorlar va statistikasi\n/partner ID — hamkor profili\n/locations — hududlar\n/addregion NOMI\n/adddistrict HUDUD_ID TUMAN\n/addcomplex TUMAN_ID JK\n/addcity HUDUD_ID SHAHAR\n/deletecity SHAHAR_ID\n/adddacha HUDUD_ID JOY\n/deletelocation ID\n/pending — kutilayotgan e’lonlar\n/alllistings — barcha e’lonlar\n/setprice ID NARX — narxni o‘zgartirish\n/comments va /deletecomment ID\n/addadmin ID | /admins | /removeadmin ID\n/logs | /setphone E’LON_ID RAQAM')
+ await m.answer('👑 SUPERADMIN PANEL\n/partners — kutilayotgan arizalar\n/partnersall — barcha hamkorlar va statistikasi\n/partner ID — hamkor profili\n/locations — hududlar\n/addregion NOMI\n/adddistrict HUDUD_ID TUMAN\n/addcomplex TUMAN_ID JK\n/addcity HUDUD_ID SHAHAR\n/deletecity SHAHAR_ID\n/adddacha HUDUD_ID JOY\n/deletelocation ID\n/pending — kutilayotgan e’lonlar\n/alllistings — barcha e’lonlar\n/setprice ID NARX — narxni o‘zgartirish\n/comments va /deletecomment ID\n/addadmin ID | /admins | /removeadmin ID\n/logs | /setphone E’LON_ID RAQAM\n/backup — baza nusxasi')
 @dp.message(Command('partners'))
 async def partners(m):
  if not is_super(m.from_user.id): return
@@ -211,9 +220,7 @@ async def partner_list(q):
  uid=int(q.data.split(':')[1]); c=conn(); rs=c.execute('SELECT id,title,status,price,created_at FROM apartments WHERE creator_id=? ORDER BY id DESC LIMIT 30',(uid,)).fetchall(); c.close()
  if not rs: await q.message.answer('Bu hamkor hali e’lon joylamagan.')
  for r in rs: await q.message.answer(f"#{r['id']} {r['title']}\nHolat: {r['status']}\nNarx: ${r['price']}\nSana: {r['created_at']}",reply_markup=listing_manage_kb(r['id'],True))
- await q.answer()
-
-@dp.message(F.text=='➕ E’lon joylash')
+ await q.answer()@dp.message(F.text=='➕ E’lon joylash')
 async def add_start(m,state):
  if not is_registered(m.from_user.id): await m.answer('Avval /start orqali ro‘yxatdan o‘ting.'); return
  if not can_add(m.from_user.id): await m.answer('E’lon joylash faqat tasdiqlangan hamkorlar va xodimlar uchun.'); return
@@ -371,7 +378,7 @@ async def show_listings(target,filters=None,owner_id=None,manage=False):
   try: ps=json.loads(r['photos'] or '[]')
   except Exception: ps=[]
   c=conn(); counts=c.execute('SELECT SUM(CASE WHEN vote=1 THEN 1 ELSE 0 END) likes,SUM(CASE WHEN vote=-1 THEN 1 ELSE 0 END) dislikes FROM listing_votes WHERE listing_id=?',(r['id'],)).fetchone(); cm=c.execute("SELECT COUNT(*) n FROM listing_comments WHERE listing_id=? AND status='active'",(r['id'],)).fetchone()['n']; c.close()
-  txt=f"🏠 {r['title']} | #{r['id']}\nHolat: {r['status']}\nTuri: {'Dacha' if r['property_type']=='dacha' else 'Kvartira'}\nHudud: {loc_name(r['region_id'])}\nTuman: {loc_name(r['district_id']) if r['district_id'] else '-'}\nJK/joy: {loc_name(r['place_id']) if r['place_id'] else '-'}\nManzil: {'Aniq manzil bron tasdiqlangandan keyin yuboriladi' if r['location_visibility']=='exact' else r['address']}\nXona: {r['rooms']} | Maydon: {r['area']} m² | Qavat: {r['floor']}\nNarx: ${r['price']} / kun\n{r['description']}\n\n👍 {counts['likes'] or 0}  👎 {counts['dislikes'] or 0}  💬 {cm}\nBron maqsadlari: {', '.join({'stay':'Yashash','shoot':'Syomka','wedding':'To‘y','birthday':'Tug‘ilgan kun','family':'Oilaviy tadbir','seminar':'Seminar'}.get(x,x) for x in json.loads(r['allowed_purposes'] or '[\"stay\"]'))}\nJoylashuv: {'aniq manzil bron tasdiqlangandan keyin yuboriladi' if r['location_visibility']=='exact' else 'taxminiy joylashuv'}\nXarita: {r['map_url'] if r['location_visibility']=='approximate' and r['map_url'] else 'Bron tasdiqlangach beriladi' if r['location_visibility']=='exact' else '-'}\nTelefon raqamlari bron savollaridan keyin shartlarga qarab ochiladi."
+  txt=f"🏠 {r['title']} | #{r['id']}\nHolat: {r['status']}\nTuri: {'Dacha' if r['property_type']=='dacha' else 'Kvartira'}\nHudud: {loc_name(r['region_id'])}\nTuman: {loc_name(r['district_id']) if r['district_id'] else '-'}\nJK/joy: {loc_name(r['place_id']) if r['place_id'] else '-'}\nManzil: {'Aniq manzil bron tasdiqlangandan keyin yuboriladi' if r['location_visibility']=='exact' else r['address']}\nXona: {r['rooms']} | Maydon: {r['area']} m² | Qavat: {r['floor']}\nNarx: ${r['price']} / kun\n{r['description']}\n\n👍 {counts['likes'] or 0}  👎 {counts['dislikes'] or 0}  💬 {cm}\nBron maqsadlari: {', '.join({'stay':'Yashash','shoot':'Syomka','wedding':'To‘y','birthday':'Tug‘ilgan kun','family':'Oilaviy tadbir','seminar':'Seminar'}.get(x,x) for x in json.loads(r['allowed_purposes'] or DEFAULT_PURPOSES))}\nJoylashuv: {'aniq manzil bron tasdiqlangandan keyin yuboriladi' if r['location_visibility']=='exact' else 'taxminiy joylashuv'}\nXarita: {r['map_url'] if r['location_visibility']=='approximate' and r['map_url'] else 'Bron tasdiqlangach beriladi' if r['location_visibility']=='exact' else '-'}\nTelefon raqamlari bron savollaridan keyin shartlarga qarab ochiladi."
   admin=manage and (is_super(target.from_user.id) or is_staff(target.from_user.id))
   kb=listing_manage_kb(r['id'],admin)
   if ps: await target.answer_photo(ps[0],caption=txt,reply_markup=kb)
@@ -428,7 +435,7 @@ async def admin_set_price(m):
 async def delete_comment(m):
  if not is_super(m.from_user.id): await m.answer('Faqat superadmin izohni o‘chira oladi.'); return
  p=(m.text or '').split()
- if len(p)!=2 or not p[1].isdigit(): await m.answer('Foydalanish: /deletecomment IZO​​H_ID'); return
+ if len(p)!=2 or not p[1].isdigit(): await m.answer('Foydalanish: /deletecomment IZOH_ID'); return
  cid=int(p[1]); c=conn(); c.execute("UPDATE listing_comments SET status='deleted' WHERE id=?",(cid,)); n=c.execute('SELECT changes()').fetchone()[0]; c.commit(); c.close()
  if n: log(m.from_user.id,'comment_deleted',str(cid)); await m.answer('Izoh o‘chirildi.')
  else: await m.answer('Izoh ID topilmadi.')
@@ -471,8 +478,6 @@ async def comments_open(q,state):
 async def comment_write_start(q,state):
  if not is_registered(q.from_user.id): await q.answer('Avval ro‘yxatdan o‘ting.',show_alert=True); return
  aid=int(q.data.split(':')[1]); await state.update_data(comment_listing_id=aid); await state.set_state(CommentForm.text); await q.message.answer('Izohingizni yozing (2–700 belgi). Bekor qilish: /cancel'); await q.answer()
-@dp.message(Command('cancel'))
-async def cancel(m,state): await state.clear(); await m.answer('Amal bekor qilindi.',reply_markup=main_menu(m.from_user.id))
 @dp.message(CommentForm.text)
 async def comment_save(m,state):
  txt=(m.text or '').strip(); d=await state.get_data(); aid=d.get('comment_listing_id')
@@ -515,14 +520,12 @@ async def search_complex_district(q):
 @dp.callback_query(F.data.startswith('splace:'))
 async def search_place(q): await show_listings(q.message,{'place_id':int(q.data.split(':')[1])}); await q.answer()
 @dp.callback_query(F.data.startswith('srooms:'))
-async def search_rooms(q): await show_listings(q.message,{'rooms':q.data.split(':',1)[1]}); await q.answer()
-
-PURPOSE_LABELS={'stay':'Yashash uchun','shoot':'Syomka / fotosessiya','wedding':'To‘y / nikoh marosimi','birthday':'Tug‘ilgan kun / bayram','family':'Oilaviy tadbir / mehmondorchilik','seminar':'Seminar / biznes uchrashuv'}
+async def search_rooms(q): await show_listings(q.message,{'rooms':q.data.split(':',1)[1]}); await q.answer()PURPOSE_LABELS={'stay':'Yashash uchun','shoot':'Syomka / fotosessiya','wedding':'To‘y / nikoh marosimi','birthday':'Tug‘ilgan kun / bayram','family':'Oilaviy tadbir / mehmondorchilik','seminar':'Seminar / biznes uchrashuv'}
 def get_listing(aid):
  c=conn(); r=c.execute('SELECT * FROM apartments WHERE id=?',(aid,)).fetchone(); c.close(); return r
 async def booking_ask_purpose(target,state,aid):
  r=get_listing(aid)
- try: allowed=json.loads(r['allowed_purposes'] or '[\"stay\"]')
+ try: allowed=json.loads(r['allowed_purposes'] or DEFAULT_PURPOSES)
  except Exception: allowed=['stay']
  rows=[[InlineKeyboardButton(text=PURPOSE_LABELS[x],callback_data=f'bookpurpose:{aid}:{x}')] for x in allowed if x in PURPOSE_LABELS]
  if not rows: await target.answer('Bu e’londa bron maqsadlari belgilanmagan. Hamkor bilan bog‘laning.'); return
@@ -584,8 +587,14 @@ async def booking_composition(m,state):
  await state.update_data(composition=v); await m.answer('Fuqaroligingiz: O‘zbekiston yoki chet el fuqarosi?',reply_markup=inline([[InlineKeyboardButton(text='O‘zbekiston',callback_data='bookcit:uz')],[InlineKeyboardButton(text='Chet el fuqarosi',callback_data='bookcit:foreign')]])); await state.set_state(BookingForm.citizenship)
 @dp.callback_query(F.data.startswith('bookcit:'))
 async def booking_citizenship(q,state):
- v=q.data.split(':')[1]; await state.update_data(citizenship=v)
- if v=='foreign': await q.message.answer('Qaysi davlat fuqarosisiz?'); await state.set_state(BookingForm.country)
+ v=q.data.split(':')[1]; d=await state.get_data(); r=get_listing(d.get('listing_id'))
+ if not r: await state.clear(); await q.answer('E’lon topilmadi.',show_alert=True); return
+ await state.update_data(citizenship=v)
+ if v=='foreign':
+  if r['foreign_policy']=='no':
+   await state.clear(); await q.message.answer('Afsuski, hamkor bu uyga chet el fuqarolarini qabul qilmaydi.'); await q.answer(); return
+  if r['foreign_policy']=='agree': await q.message.answer('ℹ️ Hamkor chet el fuqarolarini faqat oldindan kelishuv bilan qabul qiladi. So‘rovingiz hamkorga yuboriladi.')
+  await q.message.answer('Qaysi davlat fuqarosisiz?'); await state.set_state(BookingForm.country)
  else: await state.update_data(country=''); await q.message.answer('Qo‘shimcha izoh bo‘lsa yozing, bo‘lmasa - yuboring.'); await state.set_state(BookingForm.details)
  await q.answer()
 @dp.message(BookingForm.country)
@@ -628,8 +637,7 @@ async def booking_submit(q,state):
  if zags_mismatch:
   await q.message.answer('✅ Qiziqishingiz hamkorga yuborildi. ZAGS talabiga mos kelmagani sababli hamkorning raqami sizga ko‘rsatilmaydi. Hamkor siz bilan bog‘lanishi mumkin.')
  else:
-  owner=user_row(r['creator_id']); owner_phone=(owner['phone'] if owner else '') or r['phone_number'] or ''
-  await q.message.answer(f"✅ So‘rovingiz yuborildi.\nMijoz raqamingiz: {client['phone']}\nHamkor raqami: {owner_phone or 'Hozircha mavjud emas'}\nDepozit: {deptext}")
+  await q.message.answer(f"✅ So‘rovingiz hamkorga yuborildi.\nHamkor tasdiqlagach, uning raqami sizga yuboriladi.\nDepozit: {deptext}")
  await state.clear(); await q.answer('So‘rov yuborildi')
 @dp.callback_query(F.data.startswith('bookingdecision:'))
 async def booking_decision(q,state):
@@ -639,7 +647,10 @@ async def booking_decision(q,state):
  if not b: c.close(); await q.answer('Bron so‘rovi topilmadi.',show_alert=True); return
  if q.from_user.id not in (b['owner_id'],SUPERADMIN_ID): c.close(); await q.answer('Faqat e’lon hamkori yoki superadmin.',show_alert=True); return
  if b['status']!='new': c.close(); await q.answer('Bu so‘rov allaqachon ko‘rib chiqilgan.',show_alert=True); return
- status='approved' if action=='approve' else 'rejected'; c.execute('UPDATE bookings SET status=? WHERE id=?',(status,bid)); c.commit(); c.close(); log(q.from_user.id,'booking_'+status,str(bid))
+ status='approved' if action=='approve' else 'rejected'
+ cur=c.execute("UPDATE bookings SET status=? WHERE id=? AND status='new'",(status,bid)); ok=cur.rowcount; c.commit(); c.close()
+ if not ok: await q.answer('Bu so‘rov allaqachon ko‘rib chiqilgan.',show_alert=True); return
+ log(q.from_user.id,'booking_'+status,str(bid))
  listing=get_listing(b['listing_id'])
  if status=='rejected':
   try: await bot.send_message(b['client_id'],f'❌ #{bid} so‘rovingiz hamkor tomonidan rad etildi.')
