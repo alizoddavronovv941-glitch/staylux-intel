@@ -5,7 +5,7 @@ from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import Message, CallbackQuery, ReplyKeyboardMarkup, KeyboardButton, InlineKeyboardMarkup, InlineKeyboardButton, FSInputFile
+from aiogram.types import Message, CallbackQuery, ReplyKeyboardMarkup, KeyboardButton, InlineKeyboardMarkup, InlineKeyboardButton, FSInputFile, ErrorEvent
 
 TOKEN=os.getenv('BOT_TOKEN') or os.getenv('TELEGRAM_BOT_TOKEN') or os.getenv('TELEGRAM_TOKEN') or os.getenv('TOKEN')
 if not TOKEN: raise RuntimeError('BOT_TOKEN topilmadi. Hosting Secrets bo‘limini tekshiring.')
@@ -43,7 +43,7 @@ def init_db():
  ''')
  for n,d in {'language':"TEXT DEFAULT 'uz'",'full_name':"TEXT DEFAULT ''",'phone':"TEXT DEFAULT ''",'role':"TEXT DEFAULT 'client'",'status':"TEXT DEFAULT 'active'",'created_at':"TEXT DEFAULT ''"}.items(): addcol(c,'users',n,d)
  for n,d in {'title':"TEXT DEFAULT ''",'district':"TEXT DEFAULT ''",'address':"TEXT DEFAULT ''",'rooms':"TEXT DEFAULT ''",'area':"TEXT DEFAULT ''",'floor':"TEXT DEFAULT ''",'price':"TEXT DEFAULT ''",'description':"TEXT DEFAULT ''",'photos':"TEXT DEFAULT '[]'",'status':"TEXT DEFAULT 'pending'",'creator_id':'INTEGER','reviewer_id':'INTEGER','created_at':"TEXT DEFAULT ''",'phone_number':"TEXT DEFAULT ''",'property_type':"TEXT DEFAULT 'apartment'",'region_id':'INTEGER','district_id':'INTEGER','place_id':'INTEGER','allowed_purposes':"TEXT DEFAULT '[\"stay\"]'",'zags_required':'INTEGER DEFAULT 0','foreign_policy':"TEXT DEFAULT 'allow'",'deposit_required':'INTEGER DEFAULT 0','deposit_amount':"TEXT DEFAULT ''",'deposit_currency':"TEXT DEFAULT 'USD'",'map_url':"TEXT DEFAULT ''",'location_visibility':"TEXT DEFAULT 'approximate'",'shoot_hourly_price':"TEXT DEFAULT ''",'shoot_daily_price':"TEXT DEFAULT ''"}.items(): addcol(c,'apartments',n,d)
- addcol(c,'bookings','phone_share','INTEGER DEFAULT 1')
+ for n,d in {'listing_id':'INTEGER','client_id':'INTEGER','owner_id':'INTEGER','purpose':"TEXT DEFAULT ''",'booking_date':"TEXT DEFAULT ''",'duration':"TEXT DEFAULT ''",'guests':"TEXT DEFAULT ''",'zags':"TEXT DEFAULT ''",'composition':"TEXT DEFAULT ''",'citizenship':"TEXT DEFAULT ''",'country':"TEXT DEFAULT ''",'details':"TEXT DEFAULT ''",'status':"TEXT DEFAULT 'new'",'deposit_required':'INTEGER DEFAULT 0','deposit_amount':"TEXT DEFAULT ''",'deposit_currency':"TEXT DEFAULT ''",'created_at':"TEXT DEFAULT ''",'phone_share':'INTEGER DEFAULT 1'}.items(): addcol(c,'bookings',n,d)
  c.commit(); c.close()
 def log(uid,action,details=''):
  c=conn(); c.execute('INSERT INTO audit_log(user_id,action,details,created_at) VALUES(?,?,?,?)',(uid,action,details,now())); c.commit(); c.close()
@@ -621,28 +621,46 @@ async def booking_finish(m,state):
  await state.set_state(BookingForm.confirm)
 @dp.callback_query(F.data.startswith('booksubmit:'))
 async def booking_submit(q,state):
+ log(q.from_user.id,'booksubmit_pressed',q.data)
  if q.data.endswith(':no'):
-  await state.clear(); await q.message.answer('Bron so‘rovi bekor qilindi.'); await q.answer(); return
- d=await state.get_data(); aid=d.get('listing_id'); r=get_listing(aid) if aid else None; client=user_row(q.from_user.id)
- if not r or r['status']!='approved' or not client:
-  await state.clear(); await q.answer('E’lon yoki mijoz topilmadi.',show_alert=True); return
- zags=d.get('zags',''); zags_mismatch=(d.get('purpose')=='stay' and int(r['zags_required'] or 0)==1 and zags!='yes')
- deposit=int(r['deposit_required'] or 0); amount=r['deposit_amount'] or ''; currency=r['deposit_currency'] or 'USD'
- c=conn(); cur=c.execute("INSERT INTO bookings(listing_id,client_id,owner_id,purpose,booking_date,duration,guests,zags,composition,citizenship,country,details,status,deposit_required,deposit_amount,deposit_currency,created_at,phone_share) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",(aid,q.from_user.id,r['creator_id'],d['purpose'],d['booking_date'],d['duration'],d['guests'],zags,d.get('composition',''),d.get('citizenship',''),d.get('country',''),d.get('details',''),'new',deposit,amount,currency,now(),0 if zags_mismatch else 1)); bid=cur.lastrowid; c.commit(); c.close()
- log(q.from_user.id,'booking_request',f'id={bid};listing={aid};purpose={d["purpose"]};zags={zags}')
- username=f"@{q.from_user.username}" if q.from_user.username else 'username yo‘q'
- profile=f'<a href="tg://user?id={q.from_user.id}">Telegram profili</a>'
- deptext=f"{amount} {currency}" if deposit else 'Talab qilinmaydi'
- msg=(f"📩 YANGI QIZIQISH / BRON SO‘ROVI #{bid}\nE’lon: #{aid} {r['title']}\nMaqsad: {PURPOSE_LABELS.get(d['purpose'],d['purpose'])}\nSana: {d['booking_date']}\nMuddat/vaqt: {d['duration']}\nOdamlar: {d['guests']}\nTarkib: {d.get('composition','-')}\nZAGS: {'BOR' if zags=='yes' else 'YO‘Q' if zags=='no' else '-'}\nHamkor ZAGS talabi: {'majburiy' if r['zags_required'] else 'talab qilinmaydi'}\nChet el fuqarolari siyosati: {r['foreign_policy']}\nFuqarolik: {d.get('citizenship','-')} {d.get('country','')}\nIzoh: {d.get('details','-')}\nMijoz: {client['full_name']}\nTelefon: {client['phone']}\nTelegram: {username} | ID: {q.from_user.id} | {profile}\nDepozit: {deptext}\nVaqt: {now()}")
- kb=inline([[InlineKeyboardButton(text='✅ Tasdiqlash',callback_data=f'bookingdecision:approve:{bid}'),InlineKeyboardButton(text='❌ Rad etish',callback_data=f'bookingdecision:reject:{bid}')]])
- for recipient in dict.fromkeys([r['creator_id'],SUPERADMIN_ID]):
-  try: await bot.send_message(recipient,msg,parse_mode='HTML',reply_markup=kb)
-  except Exception as e: print('Booking notification error:',e)
- if zags_mismatch:
-  await q.message.answer('✅ Qiziqishingiz hamkorga yuborildi. ZAGS talabiga mos kelmagani sababli hamkorning raqami sizga ko‘rsatilmaydi. Hamkor siz bilan bog‘lanishi mumkin.')
- else:
-  await q.message.answer(f"✅ So‘rovingiz hamkorga yuborildi.\nHamkor tasdiqlagach, uning raqami sizga yuboriladi.\nDepozit: {deptext}")
- await state.clear(); await q.answer('So‘rov yuborildi')
+  await state.clear(); await q.answer('Bekor qilindi'); await q.message.answer('Bron so‘rovi bekor qilindi.'); return
+ await q.answer('⏳ So‘rov yuborilmoqda...')
+ try: await q.message.edit_reply_markup(reply_markup=None)
+ except Exception: pass
+ try:
+  d=await state.get_data(); aid=d.get('listing_id')
+  if not aid or not d.get('purpose') or not d.get('booking_date'):
+   await state.clear(); await q.message.answer('⚠️ Anketa ma’lumotlari topilmadi (bot qayta ishga tushgan bo‘lishi mumkin). Bronni boshidan boshlang.'); return
+  r=get_listing(aid); client=user_row(q.from_user.id)
+  if not r or r['status']!='approved' or not client:
+   await state.clear(); await q.message.answer('E’lon yoki mijoz topilmadi.'); return
+  zags=d.get('zags',''); zags_mismatch=(d.get('purpose')=='stay' and int(r['zags_required'] or 0)==1 and zags!='yes')
+  deposit=int(r['deposit_required'] or 0); amount=r['deposit_amount'] or ''; currency=r['deposit_currency'] or 'USD'
+  c=conn(); cur=c.execute("INSERT INTO bookings(listing_id,client_id,owner_id,purpose,booking_date,duration,guests,zags,composition,citizenship,country,details,status,deposit_required,deposit_amount,deposit_currency,created_at,phone_share) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",(aid,q.from_user.id,r['creator_id'],d['purpose'],d['booking_date'],d.get('duration',''),d.get('guests',''),zags,d.get('composition',''),d.get('citizenship',''),d.get('country',''),d.get('details',''),'new',deposit,amount,currency,now(),0 if zags_mismatch else 1)); bid=cur.lastrowid; c.commit(); c.close()
+  log(q.from_user.id,'booking_request',f'id={bid};listing={aid};purpose={d["purpose"]};zags={zags}')
+  username=f"@{q.from_user.username}" if q.from_user.username else 'username yo‘q'
+  profile=f'<a href="tg://user?id={q.from_user.id}">Telegram profili</a>'
+  deptext=f"{amount} {currency}" if deposit else 'Talab qilinmaydi'
+  msg=(f"📩 YANGI QIZIQISH / BRON SO‘ROVI #{bid}\nE’lon: #{aid} {r['title']}\nMaqsad: {PURPOSE_LABELS.get(d['purpose'],d['purpose'])}\nSana: {d['booking_date']}\nMuddat/vaqt: {d.get('duration','-')}\nOdamlar: {d.get('guests','-')}\nTarkib: {d.get('composition','-')}\nZAGS: {'BOR' if zags=='yes' else 'YO‘Q' if zags=='no' else '-'}\nHamkor ZAGS talabi: {'majburiy' if r['zags_required'] else 'talab qilinmaydi'}\nChet el fuqarolari siyosati: {r['foreign_policy']}\nFuqarolik: {d.get('citizenship','-')} {d.get('country','')}\nIzoh: {d.get('details','-')}\nMijoz: {client['full_name']}\nTelefon: {client['phone']}\nTelegram: {username} | ID: {q.from_user.id} | @@PROFILE@@\nDepozit: {deptext}\nVaqt: {now()}")
+  msg=msg.replace('&','&amp;').replace('<','&lt;').replace('>','&gt;').replace('@@PROFILE@@',profile)
+  kb=inline([[InlineKeyboardButton(text='✅ Tasdiqlash',callback_data=f'bookingdecision:approve:{bid}'),InlineKeyboardButton(text='❌ Rad etish',callback_data=f'bookingdecision:reject:{bid}')]])
+  for recipient in dict.fromkeys([r['creator_id'],SUPERADMIN_ID]):
+   try: await bot.send_message(recipient,msg,parse_mode='HTML',reply_markup=kb)
+   except Exception as e:
+    print('Booking notification error:',recipient,e)
+    try: await bot.send_message(SUPERADMIN_ID,f'⚠️ Bron #{bid} xabari {recipient} ga yetmadi: {str(e)[:200]}')
+    except Exception: pass
+  if zags_mismatch:
+   await q.message.answer('✅ Qiziqishingiz hamkorga yuborildi. ZAGS talabiga mos kelmagani sababli hamkorning raqami sizga ko‘rsatilmaydi. Hamkor siz bilan bog‘lanishi mumkin.')
+  else:
+   owner=user_row(r['creator_id']); owner_phone=(owner['phone'] if owner else '') or r['phone_number'] or ''
+   await q.message.answer(f"✅ So‘rovingiz #{bid} yuborildi.\nHamkor raqami: {owner_phone or 'Hozircha mavjud emas'}\nDepozit: {deptext}")
+  await state.clear()
+ except Exception as e:
+  print('BOOKING SUBMIT ERROR:',repr(e))
+  await q.message.answer('❌ So‘rovni yuborishda xato bo‘ldi. Iltimos, keyinroq urinib ko‘ring.')
+  try: await bot.send_message(SUPERADMIN_ID,f'⚠️ Bron xatosi: {type(e).__name__}: {str(e)[:300]}')
+  except Exception: pass
 @dp.callback_query(F.data.startswith('bookingdecision:'))
 async def booking_decision(q,state):
  try: _,action,bid_s=q.data.split(':'); bid=int(bid_s)
@@ -727,7 +745,16 @@ async def remove_admin(m):
 @dp.message(Command('logs'))
 async def logs(m):
  if not is_super(m.from_user.id): return
- c=conn(); rs=c.execute('SELECT * FROM audit_log ORDER BY id DESC LIMIT 30').fetchall(); c.close(); await m.answer('\n'.join(f"{r['created_at']} | {r['user_id']} | {r['action']} | {r['details']}" for r in rs) if rs else 'Tarix bo‘sh.')
+ c=conn(); rs=c.execute('SELECT * FROM audit_log ORDER BY id DESC LIMIT 20').fetchall(); c.close()
+ if not rs: await m.answer('Tarix bo‘sh.'); return
+ text='\n'.join(f"{r['created_at']} | {r['user_id']} | {r['action']} | {str(r['details'] or '')[:60]}" for r in rs)
+ for i in range(0,len(text),3500): await m.answer(text[i:i+3500])
+@dp.errors()
+async def on_error(event: ErrorEvent):
+ print('HANDLER ERROR:',repr(event.exception))
+ try: await bot.send_message(SUPERADMIN_ID,f'⚠️ Bot xatosi: {type(event.exception).__name__}: {str(event.exception)[:300]}')
+ except Exception: pass
+ return True
 @dp.message()
 async def fallback(m):
  if not is_registered(m.from_user.id): await m.answer('Avval /start orqali ro‘yxatdan o‘ting.'); return
