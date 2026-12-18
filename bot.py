@@ -220,7 +220,9 @@ async def partner_list(q):
  uid=int(q.data.split(':')[1]); c=conn(); rs=c.execute('SELECT id,title,status,price,created_at FROM apartments WHERE creator_id=? ORDER BY id DESC LIMIT 30',(uid,)).fetchall(); c.close()
  if not rs: await q.message.answer('Bu hamkor hali e’lon joylamagan.')
  for r in rs: await q.message.answer(f"#{r['id']} {r['title']}\nHolat: {r['status']}\nNarx: ${r['price']}\nSana: {r['created_at']}",reply_markup=listing_manage_kb(r['id'],True))
- await q.answer()@dp.message(F.text=='➕ E’lon joylash')
+ await q.answer()
+
+@dp.message(F.text=='➕ E’lon joylash')
 async def add_start(m,state):
  if not is_registered(m.from_user.id): await m.answer('Avval /start orqali ro‘yxatdan o‘ting.'); return
  if not can_add(m.from_user.id): await m.answer('E’lon joylash faqat tasdiqlangan hamkorlar va xodimlar uchun.'); return
@@ -520,7 +522,9 @@ async def search_complex_district(q):
 @dp.callback_query(F.data.startswith('splace:'))
 async def search_place(q): await show_listings(q.message,{'place_id':int(q.data.split(':')[1])}); await q.answer()
 @dp.callback_query(F.data.startswith('srooms:'))
-async def search_rooms(q): await show_listings(q.message,{'rooms':q.data.split(':',1)[1]}); await q.answer()PURPOSE_LABELS={'stay':'Yashash uchun','shoot':'Syomka / fotosessiya','wedding':'To‘y / nikoh marosimi','birthday':'Tug‘ilgan kun / bayram','family':'Oilaviy tadbir / mehmondorchilik','seminar':'Seminar / biznes uchrashuv'}
+async def search_rooms(q): await show_listings(q.message,{'rooms':q.data.split(':',1)[1]}); await q.answer()
+
+PURPOSE_LABELS={'stay':'Yashash uchun','shoot':'Syomka / fotosessiya','wedding':'To‘y / nikoh marosimi','birthday':'Tug‘ilgan kun / bayram','family':'Oilaviy tadbir / mehmondorchilik','seminar':'Seminar / biznes uchrashuv'}
 def get_listing(aid):
  c=conn(); r=c.execute('SELECT * FROM apartments WHERE id=?',(aid,)).fetchone(); c.close(); return r
 async def booking_ask_purpose(target,state,aid):
